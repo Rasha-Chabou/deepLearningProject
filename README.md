@@ -49,3 +49,48 @@ s.sgp4init(WGS72, "i", int(r.Satellite_Number), jd - 2433281.5, r.BSTAR_Drag_Ter
 - **Las maniobras no están marcadas.** Los cuerpos de cohete casi nunca maniobran, pero mirad que el
   movimiento medio no dé saltos.
 - **Todo el periodo cae cerca del máximo del ciclo solar 25**: comentarlo en el informe.
+
+## Datos preprocesados (`data/processed/`, se regeneran con `python src/preprocess.py`)
+
+**20 objetos** (`selected_objects.csv`): 18 cuerpos de cohete sin saltos en el movimiento medio, casi
+circulares, con TLEs todo el año y repartidos de 400 a 780 km, más el HST y ENVISAT.
+**33.279 pares** (ancla, verdad) con 1 ≤ Δt ≤ 7 días.
+
+| Bloque | Fechas | Pares | RMSE 3D de SGP4 sin corregir | Persistencia |
+|---|---|---|---|---|
+| train | 27 abr – 20 dic 2024 | 24.251 | 48,2 km | 63,8 km |
+| val | 27 dic 2024 – 8 feb 2025 | 4.330 | 36,9 km | 51,3 km |
+| test | 15 feb – 31 mar 2025 | 4.698 | 62,5 km | 88,2 km |
+
+Hueco de 7 días entre bloques; un par solo cuenta si sus dos TLEs están dentro del bloque.
+El error crece como ~Δt² y casi todo está en along-track (`figures/sgp4_error_vs_dt.png`):
+RMSE 3D de SGP4 en test de 3 km a 1 día y 130 km a 7 días. Domina la franja de 400–500 km
+(máximo solar): conviene entrenar con la pérdida normalizada y reportar también por altitud.
+
+| Fichero | Para quién | Contenido |
+|---|---|---|
+| `pairs.parquet` | todas | un par por fila: `norad, i, j, jd_i, jd_j, dt_days, eR, eT, eN` (km, RTN, SGP4 − verdad), `dvR, dvT, dvN` (km/s), `split`, `dt_bin`, `persR/T/N` (baseline de persistencia) |
+| `tles_clean.parquet` | todas | TLEs limpios con residuo consecutivo `resR/T/N` (km) y `jump` (salto detectado) |
+| `baselines.json` | todas | RMSE de SGP4 y persistencia por bloque y por Δt: **el número que hay que batir** |
+| `seqA_L8_{train,val,test}.npz` | Transformer / LSTM | repr. A: `x` (M, 8, 12) últimos 8 TLEs, `mask`, `q` = (Δt/7, (Δt/7)²), `y` (km), `pair_idx` |
+| `seqB_W7d_{...}.npz` | Transformer | repr. B: rejilla regular de 7 días cada 6 h, `x` (M, 28, 12), mismas claves |
+| `normalization.json` | Transformer | nombres de las 12 features, media/desv. de x (ya aplicadas) y `y_std` para normalizar y |
+| `llm_{train,val,test}.jsonl` | LLM | `prompt` (historia de 5 TLEs en texto) y `completion` (" R,T,N" en metros enteros) |
+| `chronos_daily_series.parquet` | Chronos | serie diaria regular por objeto (forward-fill): `resR/T/N, n_revday, bstar` |
+
+Features de cada token: `time_rel` (días respecto al ancla), `age` (antigüedad del TLE, solo B),
+`gap_days`, `resR/T/N`, `drag` (= resT / gap²), `n_revday`, `ecc`, `bstar`, `ndot`, `cos(incl)`.
+Todas son observables en t_i: no hay información del futuro.
+
+Cargar en PyTorch:
+
+```python
+import numpy as np, json, torch
+d = np.load("data/processed/seqA_L8_train.npz")
+y_std = np.array(json.load(open("data/processed/normalization.json"))["y_std"])
+x, mask, q = map(torch.from_numpy, (d["x"], d["mask"], d["q"]))
+y = torch.from_numpy(d["y"] / y_std).float()       # entrenar en unidades normalizadas
+# para evaluar: pred_km = pred * y_std ; error residual = y_km - pred_km
+```
+
+Para comparar modelos, evaluad siempre sobre `split == "test"` y unid por `pair_idx`.
