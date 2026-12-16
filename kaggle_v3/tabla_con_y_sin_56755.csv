@@ -1,0 +1,7 @@
+objetos,modelo,RMSE 3D (km),T (km),mediana |T| (km),N (km)
+sin 56755,Persistencia,54.57,54.56,4.03,0.19
+sin 56755,Qwen + LoRA v3,39.89,39.89,3.56,0.19
+sin 56755,SGP4 sin corregir,38.73,38.72,3.50,0.38
+todos,Persistencia,88.16,88.13,4.63,0.20
+todos,Qwen + LoRA v3,63.07,63.04,3.98,0.19
+todos,SGP4 sin corregir,62.52,62.48,3.95,0.37

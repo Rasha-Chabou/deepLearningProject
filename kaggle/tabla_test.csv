@@ -1,0 +1,5 @@
+modelo,RMSE 3D (km),R (km),T (km),N (km),no legibles (%)
+SGP4 sin corregir,62.52,2.1,62.48,0.37,0.0
+Persistencia,88.16,2.1,88.13,0.2,0.0
+Qwen zero-shot,62.52,2.1,62.48,0.37,100.0
+Qwen + LoRA v2 (÷Δt²),63.7,1.95,63.67,0.2,0.0

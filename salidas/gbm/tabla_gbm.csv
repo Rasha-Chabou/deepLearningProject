@@ -1,0 +1,5 @@
+modelo,RMSE 3D (km),T (km)
+SGP4 sin corregir,62.52,62.48
+GBM A: lo que ve el prompt,60.18,60.15
+GBM B: + actividad solar pasada,66.10,66.08
+GBM C: + actividad solar futura (techo),65.79,65.77

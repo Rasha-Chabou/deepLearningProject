@@ -1,0 +1,4 @@
+Resultados de la v3 (Kaggle, 16 dic 2026), copiados de las salidas del notebook
+porque la sesion de Kaggle se reinicio y borro /kaggle/working.
+Duda (std de T en 5 muestras) vs error real |T|: Spearman 0.813 (por Dt: 1:0.64 2:0.71 3:0.76 4:0.76 5:0.77 6:0.80 7:0.82); Dt vs error: 0.485.
+Media de 5 muestras: RMSE 3D 90.51 km, T 90.45, ilegibles 0.1 %.
