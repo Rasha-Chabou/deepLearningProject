@@ -14,8 +14,8 @@ Arreglos respecto al original:
 
 Uso (GPU en Kaggle/Colab, o CPU para zero-shot):
     pip install chronos-forecasting peft
-    python scripts/chronos_fixed.py --model amazon/chronos-t5-small               # zero-shot
-    python scripts/chronos_fixed.py --model amazon/chronos-t5-small --lora 64 --data-frac 0.1 --epochs 3
+    python chronos_corregido/chronos_fixed.py --model amazon/chronos-t5-small               # zero-shot
+    python chronos_corregido/chronos_fixed.py --model amazon/chronos-t5-small --lora 64 --data-frac 0.1 --epochs 3
 Escribe una fila por experimento en results_chronos_fixed.csv (val y test).
 """
 import argparse
