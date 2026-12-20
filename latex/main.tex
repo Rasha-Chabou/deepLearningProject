@@ -1,0 +1,309 @@
+% =====================================================================
+%  Correcting SGP4 with Deep Learning -- group report (max 9 pages)
+%  Structure agreed by the group:
+%   1 Introduction | 2 Problem statement | 3 Dataset and normalisation
+%   4 Architectures (+ metrics) : 4.1 Transformer, 4.2 LLM, 4.3 Chronos,
+%     4.4 LSTM (optional) | 5 Results | 6 Discussion and future work
+%   7 Conclusion ("the end")
+%  Compile: pdflatex main && bibtex main && pdflatex main && pdflatex main
+%  (or upload the whole folder to Overleaf)
+% =====================================================================
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{enumitem}
+\usepackage{microtype}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+
+\setlength{\parskip}{3pt}
+\setlist{itemsep=1pt,topsep=2pt}
+\newcommand{\Bstar}{B^{*}}
+\newcommand{\km}{\,\text{km}}
+
+\title{\textbf{Correcting SGP4 with Deep Learning: a Transformer Trained from Scratch versus Pre-trained Sequence Models}}
+\author{Racha Chabou (Transformer) \and Mar\'ia Varela Caraballo (fine-tuned LLM) \and Elsa Osmani (Chronos)\\[2pt]
+\small M2 SAR -- Deep Learning project, December 2026}
+\date{}
+
+\begin{document}
+\maketitle
+\vspace{-1.5em}
+
+\begin{abstract}
+SGP4, the standard propagator for public Two-Line Element sets (TLEs), accumulates errors of tens of kilometres within a week, almost entirely along-track, because its drag model is simple. We keep SGP4 and learn its error, $e = \mathrm{SGP4}(\mathrm{TLE}_i \to t_j) - \mathrm{TLE}_j$, for horizons of 1 to 7 days on objects in low Earth orbit, with one year of data and a chronological split. We compare a Transformer trained from scratch with two pre-trained models adapted to the task: a small language model (Qwen2.5-0.5B) fine-tuned with LoRA to read the error history as text, and Chronos, a foundation model for time series. On the held-out test set (SGP4 alone: 62.5\km{} 3D RMSE on 20 objects), the Transformer reads the last 40 TLEs and reaches \textbf{43.9\km{} ($-30\,\%$)}, and 45.9\km{} instead of 56.2\km{} on 270 objects ($-18\,\%$). The pre-trained models stay close to SGP4: 63.2\km{} for Chronos-T5 small zero-shot (after correcting its data pipeline) and 59.1\km{} ($-5.4\,\%$) for the LLM when it is given a 40-TLE history and the per-object scale of the Transformer. The LLM, however, provides a useful by-product: the spread of five sampled answers ranks the real SGP4 error with a Spearman correlation of 0.80. The decisive ingredient is a history long enough to see the 27-day solar rotation that modulates drag.
+\end{abstract}
+
+% =====================================================================
+\section{Introduction}
+% =====================================================================
+Every tracked object in Earth orbit is described publicly by a TLE: a two-line message with its orbital elements at a given time (the \emph{epoch}), published about once a day per object. TLEs are designed to be used with one propagator, SGP4, which computes the position at any other time in microseconds~\cite{hoots1980,vallado2006}. This speed makes it the workhorse of conjunction screening and catalogue maintenance, but its accuracy degrades quickly: in low Earth orbit the error reaches a few kilometres after one day and more than 100\km{} after a week. The cause is atmospheric drag. The density of the upper atmosphere follows solar activity, and SGP4 represents drag with a single constant coefficient ($\Bstar$), so an object that slows down more than expected arrives \emph{late} on its orbit: the error is mostly along-track.
+
+Machine learning can learn this residual from historical data: Peng and Bai~\cite{peng2018} showed that neural networks trained on past residuals reduce orbit prediction errors using only information available at prediction time. Instead of replacing the physics, a network predicts the error of SGP4 and the prediction is subtracted. In parallel, pre-trained sequence models have been applied to forecasting: Gruver et al.~\cite{gruver2023} showed that LLMs can forecast time series zero-shot when numbers are written digit by digit, and Chronos~\cite{ansari2024chronos} pre-trains a T5 model on a large corpus of real and synthetic series.
+
+Our project asks whether models \textbf{trained from scratch} or models \textbf{pre-trained} on other data and adapted by fine-tuning are better suited to this task. We contribute: (i) a common, leakage-free problem formulation with a chronological split and two baselines; (ii) a Transformer encoder trained from scratch, with 17 variants including LSTM and MLP baselines; (iii) a small LLM fine-tuned to read and write the error as text; (iv) a study of Chronos (model size, zero-shot vs LoRA vs full fine-tuning, rank, context, schedule, data); and (v) an analysis of where all models fail and of the LLM sampling spread as a confidence score.
+
+% =====================================================================
+\section{Problem statement}
+% =====================================================================
+One example is a pair of TLEs of the same object: a starting TLE $i$ and a later TLE $j$, published $\Delta t = t_j - t_i \in [1, 7]$ days after. A TLE is itself a fit of SGP4 to observations, so the best available ``truth'' for TLE$_i$ propagated to $t_j$ is the newer TLE$_j$ evaluated at its own epoch. The target is the SGP4 error
+\begin{equation}
+  e = \mathrm{SGP4}(\mathrm{TLE}_i \to t_j) - \mathrm{TLE}_j(t_j) = (e_R, e_T, e_N),
+\end{equation}
+expressed in the local RTN frame: R radial, T along-track (direction of motion), N cross-track. A model predicts $\hat e$ and the corrected position is $\mathrm{SGP4}(\mathrm{TLE}_i \to t_j) - \hat e$. To be usable in real time, \textbf{inputs may only use TLEs published up to $t_i$}. Two baselines frame the results: \emph{SGP4 alone} predicts $\hat e = 0$; \emph{persistence} repeats the last error observed between past TLEs.
+
+% =====================================================================
+\section{Dataset and normalisation}
+% =====================================================================
+\textbf{Dataset.} We use SpaceTrack-TimeSeries~\cite{spacetrackts}, public TLEs from Space-Track.org~\cite{spacetrack} covering 27 April 2024 to 31 March 2025, near the maximum of solar cycle 25. TLEs less than one hour apart or that SGP4 cannot propagate are removed, and abnormal jumps are flagged. The common set has \textbf{20 objects} without manoeuvres between 400 and 800\km{} (18 rocket bodies, the Hubble Space Telescope and ENVISAT), about 325 TLEs each. The Transformer was also trained on all \textbf{270} candidate objects of the same altitude band ($\approx 332\,000$ training pairs, 64\,019 test pairs).
+
+\textbf{Split.} Pairs are split chronologically by $t_j$ with a 7-day gap between blocks, so that no future information leaks into training (Table~\ref{tab:split}); all models use exactly the same pairs.
+
+\begin{table}[h]
+\centering\small
+\caption{Chronological split (20 objects) and baselines, 3D RMSE in km.}
+\label{tab:split}
+\begin{tabular}{llrrr}
+\toprule
+Block & Dates of $t_j$ & Pairs & SGP4 alone & Persistence \\
+\midrule
+Train (70\,\%) & 27 Apr -- 20 Dec 2024 & 24\,251 & 48.18 & 63.83 \\
+Validation (15\,\%) & 27 Dec 2024 -- 8 Feb 2025 & 4\,330 & 36.86 & 51.27 \\
+Test (15\,\%) & 15 Feb -- 31 Mar 2025 & 4\,698 & 62.52 & 88.16 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Normalisation.} Errors span several orders of magnitude: they grow roughly with $\Delta t^2$ (Figure~\ref{fig:dt}, from 3\km{} at one day to 130\km{} at seven days), and a very low object has errors 100 times larger than a high one. We therefore define for each object a scale $S$, the median absolute along-track residual over its last 20 TLEs (past only, minimum 0.01\km{}). Dividing residuals by $S$ lets one network learn a shared shape for all objects. The Transformer and LLM v5 use this scale; the horizon is encoded as $\tau = \Delta t/7$.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.78\linewidth]{figures/fig_dt.png}
+\caption{3D RMSE on the test set as a function of the horizon, for SGP4 alone, persistence and the fine-tuned LLM (v1).}
+\label{fig:dt}
+\end{figure}
+
+% =====================================================================
+\section{Architectures}
+% =====================================================================
+We compare three families: a \textbf{Transformer trained from scratch} (163\,k parameters) designed for the problem, and two \textbf{pre-trained} models adapted to it, a small language model (494\,M parameters) that reads and writes the error as text, and Chronos (46--200\,M parameters), a foundation model for univariate time series. An LSTM and an MLP with the same inputs and outputs as the Transformer serve as from-scratch baselines.
+
+\paragraph{Evaluation metrics.} All models are evaluated on the same test pairs with the root mean squared error after correction, in km:
+\begin{equation}
+  \mathrm{RMSE}_{3D} = \sqrt{\tfrac{1}{n}\textstyle\sum_{k=1}^{n} \lVert e_k - \hat e_k \rVert^2}, \qquad
+  \mathrm{RMSE}_{c} = \sqrt{\tfrac{1}{n}\textstyle\sum_{k=1}^{n} (e_{k,c} - \hat e_{k,c})^2}, \; c \in \{R,T,N\}.
+\end{equation}
+More than 99\,\% of the 3D error is in T. We also report the RMSE per horizon (1 to 7 days), the RMSE without the re-entering object 56755 (Section~\ref{sec:reentry}), and, for the LLM, the Spearman correlation between its uncertainty and the real error. Gains are given relative to SGP4 alone.
+
+% ---------------------------------------------------------------------
+\subsection{Transformer trained from scratch}
+% ---------------------------------------------------------------------
+\textbf{Input.} For one object at the time of its latest TLE, the network reads up to 40 \emph{history tokens}, one per past TLE, each with 7 numbers: time relative to today, gap to the previous TLE, the three residuals R, T, N (how wrong SGP4 was between consecutive past TLEs, divided by $S$), the relative change of $\Bstar$ and an anomaly flag. A \emph{query token} carries the question: $\tau$, $\tau^2$, and orbit features (mean motion, eccentricity, $\cos i$, $\log|\Bstar|$ and $\log S$). Missing history is padded and masked.
+
+\textbf{Architecture.} History tokens are projected to dimension 64 with a learned position embedding; the query goes through a small MLP. Three pre-norm encoder layers~\cite{vaswani2017} (4 heads, feed-forward 256, dropout 0.2) let every token attend to every other. The final query state feeds a head $64 \to 64 \to 9$ that gives $(a, b, c)$ for each component, and the error is $(a + b\tau + c\tau^2)\, S\, k(\Delta t)$, where the quadratic form follows the growth of drag errors and $k$ is a calibration factor per horizon and component fitted on validation (Figure~\ref{fig:arch}).
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.85\linewidth]{figures/fig_arch.png}
+\caption{Final Transformer. The same network answers the seven horizons with seven queries in which only $\tau$ changes.}
+\label{fig:arch}
+\end{figure}
+
+\textbf{Training.} Huber loss on the scaled error, AdamW~\cite{loshchilov2019} (learning rate $5\cdot10^{-4}$, OneCycle schedule), batch 256, early stopping on validation; the last layer is initialised at zero so that training starts exactly at SGP4. The final model averages 10 networks with different seeds and is retrained on train + validation for a fixed number of epochs, to use the weeks just before the test. \textbf{Variants} (17 in total): 8 vs 40 vs 80 vs 120 TLEs of history, with and without $S$, cross-attention to the other objects, 20 vs 270 objects, solar indices (F10.7, Ap), recency weighting and a direct output without polynomial.
+
+% ---------------------------------------------------------------------
+\subsection{Fine-tuned small language model}
+% ---------------------------------------------------------------------
+\textbf{Model and prompt.} Qwen2.5-0.5B~\cite{qwen2024} is a decoder-only Transformer with 494\,M parameters whose tokenizer writes numbers one digit per token. Each pair becomes a text prompt; the model completes it with the error. Shortened prompt of the final version (v5):
+
+\begin{center}
+\begin{minipage}{0.95\linewidth}
+\footnotesize\ttfamily\raggedright
+\colorbox{gray!10}{\parbox{\dimexpr\linewidth-2\fboxsep}{%
+Object 39195 (SL-27 R/B), altitude 402 km, B*=4.06e-04, 15.6531 rev/day. Recent SGP4 residuals R,T,N in m (time relative to anchor TLE): -95h: 80,999,-126 | \dots{} | +0h: 137,-2016,-111. Typical along-track residual of this object S = 1442 m. Along-track residuals T in units of S of the last 40 TLEs, oldest to newest: 1.0 0.4 -2.7 \dots{} 0.4 -1.4. Horizon: 1.98 days. Predicted SGP4 error R in m, T in units of S, N in m:\\
+\textbf{$\to$ 265,-8.8,-285}}}
+\end{minipage}
+\end{center}
+
+The answer is parsed with a regular expression and T is multiplied back by $S$; an unreadable answer becomes 0 (SGP4 alone).
+
+\textbf{Training.} LoRA~\cite{hu2022lora} with rank 16, $\alpha = 32$, dropout 0.05 on all attention and feed-forward projections (8.8\,M trainable parameters, 1.75\,\%); the pre-trained weights stay frozen. The loss is the cross-entropy on the answer tokens only (prompt tokens masked). AdamW, learning rate $2\cdot10^{-4}$, cosine schedule with 5\,\% warm-up, effective batch 16 (4 $\times$ 4 accumulation), fp16 mixed precision, one epoch, validation loss every 250 steps keeping the best checkpoint; greedy decoding at test time.
+
+\textbf{Variants.} \textbf{v1}: 5-TLE history, error in metres. \textbf{v2}: target divided by $\Delta t^2$, so that its size no longer depends on the horizon. \textbf{v3}: v2 plus the slope of the mean motion over the last 7 days, which reveals extra drag. \textbf{v4}: v1 plus the along-track residuals of the last 40 TLEs, following the Transformer's finding. \textbf{v5}: v4 with the along-track history and answer in units of $S$. We also sample five answers (temperature 1) and use the standard deviation of their along-track values as a confidence score. A \emph{fallback guard} returns to SGP4 when the observed decay rate exceeds anything seen in training and validation.
+
+% ---------------------------------------------------------------------
+\subsection{Chronos}
+% ---------------------------------------------------------------------
+For each object we build a daily series of the three residual components. Each component is forecast separately by Chronos-T5~\cite{ansari2024chronos}, which scales each series, quantizes it into 4096 bins and models it with cross-entropy. The context is the last 64 days; the mean of the sampled paths at step $\Delta t$ is mapped to the target scale with the training standard deviation of the target. We use the small (46\,M) and base (200\,M) models, zero-shot and fine-tuned with the original Chronos objective on (context, next 64 days) windows from the training block, three epochs. LoRA is applied to the query and value projections ($\alpha = 2r$, learning rate $10^{-3}$); full fine-tuning uses $10^{-4}$. On validation we compare model size, LoRA rank $r \in \{4, 16, 64\}$, full fine-tuning, context length (32/64/128 days), learning-rate schedule and the fraction of training data (10/50/100\,\%).
+
+\textbf{Corrected pipeline.} A review of the code found two issues: the context was cut at the row given by the TLE number instead of the TLE date (so it ended up to about two weeks before the anchor), and the 64-day training targets of the last training windows reached into the validation period. We re-ran zero-shot Chronos-T5 small with (i) the context cut by date, ending with the residual of the anchor TLE itself, (ii) training targets masked after the end of the training block, and (iii) a ridge mapping, per component and horizon fitted on training anchors only, from the median forecast of the next $\Delta t$ daily residuals to the $\Delta t$-day error. Results of this pipeline are marked ``corrected''.
+
+% ---------------------------------------------------------------------
+\subsection{LSTM and MLP baselines (optional)}
+% ---------------------------------------------------------------------
+% TODO (Racha): keep, shorten or delete this subsection depending on space.
+To isolate the effect of attention, the Transformer's encoder is replaced by an LSTM~\cite{hochreiter1997} reading the same 40 history tokens in order (43\,k parameters), or by an MLP on the flattened history (54\,k parameters). Inputs, polynomial output, loss and training are identical, and each is averaged over 5 seeds.
+
+% =====================================================================
+\section{Results}
+% =====================================================================
+\subsection{Main comparison on the test set}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.8\linewidth]{figures/fig_test.png}
+\caption{3D RMSE on the test set (20 objects). Dotted line: SGP4 alone. Green: Transformer; orange: Chronos; blue: fine-tuned LLM. Transformer n$^\circ$12 is trained on 270 objects plus the validation weeks.}
+\label{fig:test}
+\end{figure}
+
+Only the Transformer clearly beats SGP4 (Figure~\ref{fig:test}, Table~\ref{tab:main}): $-22\,\%$ with 40 TLEs on 20 objects, $-30\,\%$ for the final model, with a 95\,\% week-block bootstrap interval above zero. The pre-trained models stay close to SGP4. The best LLM is v5, which receives the same 40-TLE history and per-object scale as the Transformer: 59.11\km{} ($-5.4\,\%$), and 37.40 against 38.73\km{} without the re-entering object; its gain grows with the horizon, from none at one day to $-10\,\%$ at seven days (117.3 against 130.2\km{}). The LLM versions with a 5-TLE history stay within run-to-run noise of SGP4 (two trainings of v2 differ by 1.2\km{}), but halve the cross-track error (N 0.37 $\to$ 0.20\km{}). Fine-tuning is essential for the LLM (zero-shot, 97\,\% of its answers cannot be read) but not for Chronos. With the corrected pipeline, zero-shot Chronos is slightly worse than SGP4 (63.23\km{}): the 61.47\km{} of the original pipeline came from a misaligned context and should not be read as a gain. It still halves the cross-track error (N 0.18\km{}).
+
+\begin{table}[h]
+\centering\small
+\caption{Test RMSE on the 20 common objects (km). Bold: best of each family. ``w/o re-entry'': 3D RMSE on the 19 other objects. A dash means not computed.}
+\label{tab:main}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lrrrrr}
+\toprule
+Model & 3D & R & T & N & w/o re-entry \\
+\midrule
+SGP4 alone & 62.52 & 2.10 & 62.48 & 0.37 & 38.73 \\
+Persistence & 88.16 & 2.10 & 88.13 & 0.20 & 54.57 \\
+\midrule
+Transformer, 40 TLEs, 20 objects (n$^\circ$3) & 48.5 & -- & -- & -- & -- \\
+\textbf{Transformer, best (n$^\circ$12)} & \textbf{43.9} & -- & -- & -- & -- \\
+\midrule
+\textbf{Chronos-T5 small, zero-shot, corrected} & \textbf{63.23} & 2.08 & 63.19 & 0.18 & 39.17 \\
+Chronos-T5 small, zero-shot, original pipeline & 61.47 & 2.07 & 61.43 & 0.35 & -- \\
+Chronos-T5 base, zero-shot / LoRA, original & 69.78 / 71.16 & 2.07 & -- & 0.35 & -- \\
+\midrule
+Qwen zero-shot (97\,\% unreadable) & 62.50 & 2.10 & 62.46 & 0.37 & -- \\
+LLM v1 (metres) & 62.14 & 1.98 & 62.11 & 0.20 & -- \\
+LLM v2 ($\div\,\Delta t^2$), two trainings & 62.47 / 63.70 & 1.95--2.01 & -- & 0.19--0.20 & 38.61 \\
+LLM v3 (+ decay) / v2 + guard & 63.07 / 62.49 & 1.99 & -- & 0.19 & 39.89 \\
+LLM v4 (40-TLE history) & 60.31 & 1.97 & 60.28 & 0.19 & 37.54 \\
+\textbf{LLM v5 (v4 + per-object scale $S$)} & \textbf{59.11} & 1.98 & 59.07 & 0.19 & 37.40 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Transformer: what made the difference}
+
+\begin{table}[h]
+\centering\small
+\caption{Selected Transformer experiments, test 3D RMSE (km). SGP4 alone: 62.5 (20 objects) and 56.2 (270 objects).}
+\label{tab:tr}
+\begin{tabular}{clcrr}
+\toprule
+N$^\circ$ & Change & Trained on & 20 obj. & 270 obj. \\
+\midrule
+1 & Simple Transformer, 8 last TLEs & 20 & 60.9 & -- \\
+2 & + per-object scale $S$ & 20 & 61.9 & -- \\
+3 & + 40 TLEs instead of 8 (5 models) & 20 & 48.5 & -- \\
+4 & + cross-attention to the other objects & 20 & 60.5 & -- \\
+7 & Arch.\ 3 on 270 objects, 5 models & 270 & 50.5 & 50.0 \\
+8 & + calibration per horizon & 270 & 48.9 & 49.1 \\
+9 & + solar indices (F10.7, Ap) & 270 & 58.2 & 56.4 \\
+10 & also trained on the validation weeks & 270 + val. & 43.7 & 46.3 \\
+\textbf{12} & \textbf{10 models instead of 5 (final)} & 270 + val. & \textbf{43.9} & \textbf{45.9} \\
+15 / 16 & LSTM / MLP instead of attention (as n$^\circ$7) & 270 & 51.4 / 46.6 & 53.3 / 54.1 \\
+17 & direct output, no $a + b\tau + c\tau^2$ (as n$^\circ$12) & 270 + val. & 42.2 & 46.7 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A \textbf{long history} is the change that mattered most (n$^\circ$2 $\to$ 3: $-13$\km{}, Table~\ref{tab:tr}): 40 TLEs cover the Sun's 27-day rotation, which modulates drag, and attention lets today's TLE connect directly with the one 27 days earlier. Training on the \textbf{most recent weeks} gave the largest gain on 270 objects (n$^\circ$8 $\to$ 10), and averaging models up to 2\km{}. With the same data, attention gains 11\,\% over SGP4 on 270 objects against 4--5\,\% for LSTM and MLP. What did not help: looking at the other objects (all cross the same atmosphere on the same days, so they mostly identify the date), solar indices (better validation, worse test), one model per object and removing the polynomial output (no significant difference). On 270 objects the final model improves 266 of the 270 objects, and its gain grows with the horizon (Table~\ref{tab:hor}).
+
+\begin{table}[h]
+\centering\small
+\caption{Final Transformer by horizon, test, 270 objects without the re-entering ATLAS H R/B (3D RMSE, km).}
+\label{tab:hor}
+\begin{tabular}{lrrrrrrr}
+\toprule
+Horizon & 1\,d & 2\,d & 3\,d & 4\,d & 5\,d & 6\,d & 7\,d \\
+\midrule
+SGP4 alone & 2.1 & 7.0 & 15.7 & 26.4 & 43.8 & 65.4 & 96.9 \\
+Transformer n$^\circ$12 & \textbf{1.9} & \textbf{6.1} & \textbf{13.1} & \textbf{21.1} & \textbf{35.0} & \textbf{49.2} & \textbf{75.6} \\
+Gain & $-10\,\%$ & $-13\,\%$ & $-17\,\%$ & $-20\,\%$ & $-20\,\%$ & $-25\,\%$ & $-22\,\%$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Chronos: what matters on validation}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.66\linewidth]{figures/fig_chronos_val.png}
+\caption{Chronos validation sweep (3D RMSE, km, original pipeline). Dotted line: SGP4 alone (36.86\km{}).}
+\label{fig:chronos}
+\end{figure}
+
+These runs used the original pipeline, so their absolute values are optimistic for the fine-tuned models, but the relative comparisons remain informative (Figure~\ref{fig:chronos}). No Chronos configuration beats SGP4 on validation (36.86\km{}). Zero-shot, the small model (40.38) is far better than the base one (53.33). LoRA $r = 64$ is the best rank (38.26), a 32-day context is slightly better than 128 days, and reduce-on-plateau beats a constant learning rate. The best configuration, $r = 64$ trained on only \textbf{10\,\% of the data}, reaches 36.99\km{}; with more data the error increases again, and full fine-tuning (41.45) is not better than LoRA: more adaptation tends to overfit the training period. On the same validation set the Transformer reaches \textbf{30.06\km{}} and LSTM/MLP 34.3\km{}.
+
+\subsection{LLM: what the model learns}
+
+The fine-tuned LLM learns the output format perfectly (0\,\% unreadable) and the size of R and N, but its along-track predictions collapse towards typical values: in v1 it often writes $-1001$ or $-10001$ metres. It learns \textbf{digits} rather than kilometres, since cross-entropy penalises a wrong last digit as much as a wrong first one. Scaling by $\Delta t^2$ (v2) removes the digit-count problem but not the collapse, and the decay rate (v3) does not help. A gradient-boosting regressor on the same 5-TLE information reaches 60.2\km{}, so the limit lies in the short history rather than in the language model, consistent with the Transformer's 8-TLE result (60.9\km{}). Giving the LLM the last 40 along-track residuals (v4) confirms this: it is the first version that improves T. Writing them in units of $S$ (v5) helps further and lowers the validation loss from 1.60 to 1.37. The median of five sampled answers is worse than greedy decoding (65.43\km{}).
+
+\subsection{Re-entering objects dominate the error}
+\label{sec:reentry}
+Object 56755, an Electron rocket body at 469\km{}, is re-entering: its mean motion rises from 15.19 to 15.66 revolutions per day and its decay accelerates in the test period beyond anything seen in training. It alone carries \textbf{63\,\% of the test squared error} of SGP4 on the 20 objects. Among the 270 objects, ATLAS H R/B (14691) plays the same role (39\,\%); without it the Transformer's gain rises from $-18\,\%$ to $-22\,\%$. No model trained on the first eight months can extrapolate such a decay; the LLM fallback guard prevents making it worse but cannot make it better.
+
+\subsection{The LLM knows when SGP4 is about to fail}
+
+Sampled five times, the LLM gives different along-track answers. Their spread ranks the \emph{real} SGP4 along-track error, which the model never sees, with a Spearman correlation of \textbf{0.80} (v2), 0.81 (v3) and 0.82 (v5), in three independent trainings. The horizon alone gives 0.49. Keeping the 50\,\% most confident cases leaves an along-track RMSE of \textbf{5.0\km{}}, against 19.6\km{} for the 50\,\% shortest horizons and 64.6\km{} for a random half (Figure~\ref{fig:duda}).
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.9\linewidth]{figures/duda_vs_error.png}
+\caption{Left: LLM uncertainty (std of five sampled along-track answers) against the actual SGP4 along-track error, test set. Right: SGP4 along-track RMSE on the cases kept when keeping the most confident ones, the shortest horizons or a random subset.}
+\label{fig:duda}
+\end{figure}
+
+% =====================================================================
+\section{Discussion and future work}
+% =====================================================================
+\textbf{From scratch versus pre-trained.} For this task and this amount of data, a small dedicated model (163\,k parameters) beats pre-trained models with 46\,M to 494\,M parameters. What distinguishes it is not size but inputs and inductive biases chosen for the physics: a 40-day history, a per-object scale, a quadratic growth in time, a robust loss and the most recent data. The LLM optimises digits rather than distances, and Chronos forecasts each component independently from daily residuals, so it never sees the $\Delta t$-day target directly.
+
+\textbf{What the pre-trained models bring.} Fine-tuning a 0.5\,B model with LoRA is cheap and reliable in format, and its sampling spread is a well-calibrated ranking of risk that neither SGP4 nor a point regressor provides. Chronos reaches SGP4-level accuracy without training and halves the cross-track error. Table~\ref{tab:cost} compares the costs.
+
+\begin{table}[h]
+\centering\small
+\caption{Size and cost (NVIDIA T4 for training). Inference: Transformer, whole ensemble of 10 on CPU; Chronos, one pair (three components) on GPU.}
+\label{tab:cost}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lllll}
+\toprule
+Model & Parameters (trained) & Training & Inference & Test 3D (km) \\
+\midrule
+Transformer n$^\circ$12 ($\times$10) & 163\,k & $\approx$ 25\,s / epoch & $\approx$ 16\,ms & 43.9 \\
+LSTM / MLP ($\times$5) & 43\,k / 54\,k & 5.2 / 3.9\,s / epoch & $\approx$ 5 / 2\,ms & 51.4 / 46.6 \\
+Qwen2.5-0.5B + LoRA (v5) & 494\,M (8.8\,M) & $\approx$ 48\,min, 1 epoch & $\approx$ 13 tokens & 59.11 \\
+Chronos-T5 small, zero-shot & 46\,M (0) & -- & $\approx$ 182\,ms & 63.23 \\
+Chronos-T5 base + LoRA $r{=}64$ & 200\,M & $\approx$ 2\,170\,s / epoch & $\approx$ 429\,ms & 71.16 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Limitations.} (i) The ``truth'' is another TLE, with its own error of 1--2\km{}, which matters mostly at one day. (ii) One year of data near solar maximum and a 6-week test period on objects seen in training. (iii) The test set was looked at between trials, and the fallback guard was designed after finding object 56755, so the final numbers should be confirmed on a new period (from April 2025). (iv) Only the zero-shot Chronos was re-run after the pipeline correction. (v) Re-entering objects are not filtered and dominate the RMSE.
+
+\textbf{Future work.} Several years of data to cover more solar conditions and re-entries; filtering re-entering objects as manoeuvres are filtered; holding out objects to measure generalisation to new satellites; training the LLM on the 270 objects and averaging several LLM trainings, as the Transformer averages ten models; re-running the Chronos fine-tuning sweep with the corrected pipeline; and combining the Transformer's point prediction with the LLM's confidence score.
+
+% =====================================================================
+\section{Conclusion}
+% =====================================================================
+A Transformer trained from scratch on the last 40 TLEs reduces the SGP4 error by 30\,\% on the 20 common objects (43.9 against 62.5\km{}) and by 18\,\% on 270 objects, with gains that grow with the horizon. A fine-tuned small LLM and Chronos stay close to SGP4 (59.1\km{} for the LLM with a 40-TLE history and per-object scale, 63.2\km{} for Chronos), but the LLM's sampling spread identifies the cases where SGP4 will fail (Spearman 0.80). For this problem, the physics-informed choice of inputs matters more than pre-training.
+
+\paragraph{Contributions.} R.~Chabou: Transformer, LSTM and MLP. M.~Varela Caraballo: data pipeline, LLM fine-tuning, uncertainty analysis. E.~Osmani: Chronos experiments. Code: \url{https://github.com/mariavarelacaraballo/deepLearningProject}.
+
+\small
+\bibliographystyle{unsrt}
+\bibliography{refs}
+
+\end{document}
