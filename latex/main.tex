@@ -38,7 +38,7 @@
 \vspace{-1.5em}
 
 \begin{abstract}
-SGP4, the standard propagator for public Two-Line Element sets (TLEs), accumulates errors of tens of kilometres within a week, almost entirely along-track, because its drag model is simple. We keep SGP4 and learn its error, $e = \mathrm{SGP4}(\mathrm{TLE}_i \to t_j) - \mathrm{TLE}_j$, for horizons of 1 to 7 days on objects in low Earth orbit, with one year of data and a chronological split. We compare a Transformer trained from scratch with two pre-trained models adapted to the task: a small language model (Qwen2.5-0.5B) fine-tuned with LoRA to read the error history as text, and Chronos, a foundation model for time series. On the held-out test set (SGP4 alone: 62.5\km{} 3D RMSE on 20 objects), the Transformer reads the last 40 TLEs and reaches \textbf{43.9\km{} ($-30\,\%$)}, and 45.9\km{} instead of 56.2\km{} on 270 objects ($-18\,\%$). The pre-trained models stay close to SGP4: 63.2\km{} for Chronos-T5 small zero-shot (after correcting its data pipeline) and 59.1\km{} ($-5.4\,\%$) for the LLM when it is given a 40-TLE history and the per-object scale of the Transformer. The LLM, however, provides a useful by-product: the spread of five sampled answers ranks the real SGP4 error with a Spearman correlation of 0.80. The decisive ingredient is a history long enough to see the 27-day solar rotation that modulates drag.
+SGP4, the standard propagator for public Two-Line Element sets (TLEs), accumulates errors of tens of kilometres within a week, almost entirely along-track, because its drag model is simple. We keep SGP4 and learn its error, $e = \mathrm{SGP4}(\mathrm{TLE}_i \to t_j) - \mathrm{TLE}_j$, for horizons of 1 to 7 days on objects in low Earth orbit, with one year of data and a chronological split. We compare a Transformer trained from scratch with two pre-trained models adapted to the task: a small language model (Qwen2.5-0.5B) fine-tuned with LoRA to read the error history as text, and Chronos, a foundation model for time series. On the held-out test set (SGP4 alone: 62.5\km{} 3D RMSE on 20 objects), the Transformer reads the last 40 TLEs and reaches \textbf{43.9\km{} ($-30\,\%$)}, and 45.9\km{} instead of 56.2\km{} on 270 objects ($-18\,\%$). The pre-trained models stay close to SGP4: 63.2\km{} for Chronos-T5 small zero-shot (after correcting its data pipeline) and $60.9 \pm 1.5$\km{} over three trainings (best 59.1\km{}) for the LLM when it is given a 40-TLE history and the per-object scale of the Transformer. The LLM, however, provides a useful by-product: the spread of five sampled answers ranks the real SGP4 error with a Spearman correlation of 0.80. The decisive ingredient is a history long enough to see the 27-day solar rotation that modulates drag.
 \end{abstract}
 
 % =====================================================================
@@ -163,13 +163,13 @@ To isolate the effect of attention, the Transformer's encoder is replaced by an 
 \label{fig:test}
 \end{figure}
 
-Only the Transformer clearly beats SGP4 (Figure~\ref{fig:test}, Table~\ref{tab:main}): $-22\,\%$ with 40 TLEs on 20 objects, $-30\,\%$ for the final model, with a 95\,\% week-block bootstrap interval above zero. The pre-trained models stay close to SGP4. The best LLM is v5, which receives the same 40-TLE history and per-object scale as the Transformer: 59.11\km{} ($-5.4\,\%$), and 37.40 against 38.73\km{} without the re-entering object; its gain grows with the horizon, from none at one day to $-10\,\%$ at seven days (117.3 against 130.2\km{}). The LLM versions with a 5-TLE history stay within run-to-run noise of SGP4 (two trainings of v2 differ by 1.2\km{}), but halve the cross-track error (N 0.37 $\to$ 0.20\km{}). Fine-tuning is essential for the LLM (zero-shot, 97\,\% of its answers cannot be read) but not for Chronos. With the corrected pipeline, zero-shot Chronos is slightly worse than SGP4 (63.23\km{}): the 61.47\km{} of the original pipeline came from a misaligned context and should not be read as a gain. It still halves the cross-track error (N 0.18\km{}).
+Only the Transformer clearly beats SGP4 (Figure~\ref{fig:test}, Table~\ref{tab:main}): $-22\,\%$ with 40 TLEs on 20 objects, $-30\,\%$ for the final model, with a 95\,\% week-block bootstrap interval above zero. The pre-trained models stay close to SGP4. The best LLM is v5, which receives the same 40-TLE history and per-object scale as the Transformer: 59.11\km{} ($-5.4\,\%$), and 37.40 against 38.73\km{} without the re-entering object; its gain grows with the horizon, from none at one day to $-10\,\%$ at seven days (117.3 against 130.2\km{}). Two more trainings with other seeds, however, give 61.81 and 61.63\km{} with the same validation loss (1.37--1.38), so the first run was a favourable draw: averaged over three seeds v5 reaches $60.85 \pm 1.51$\km{} ($-2.7\,\%$), and averaging the predictions of two seeds gives 61.22\km{}. The LLM versions with a 5-TLE history stay within run-to-run noise of SGP4 (two trainings of v2 differ by 1.2\km{}), but halve the cross-track error (N 0.37 $\to$ 0.20\km{}). Fine-tuning is essential for the LLM (zero-shot, 97\,\% of its answers cannot be read) but not for Chronos. With the corrected pipeline, zero-shot Chronos is slightly worse than SGP4 (63.23\km{}): the 61.47\km{} of the original pipeline came from a misaligned context and should not be read as a gain. It still halves the cross-track error (N 0.18\km{}).
 
 \begin{table}[h]
 \centering\small
 \caption{Test RMSE on the 20 common objects (km). Bold: best of each family. ``w/o re-entry'': 3D RMSE on the 19 other objects. A dash means not computed.}
 \label{tab:main}
-\setlength{\tabcolsep}{4pt}
+\setlength{\tabcolsep}{3.3pt}
 \begin{tabular}{lrrrrr}
 \toprule
 Model & 3D & R & T & N & w/o re-entry \\
@@ -189,7 +189,10 @@ LLM v1 (metres) & 62.14 & 1.98 & 62.11 & 0.20 & -- \\
 LLM v2 ($\div\,\Delta t^2$), two trainings & 62.47 / 63.70 & 1.95--2.01 & -- & 0.19--0.20 & 38.61 \\
 LLM v3 (+ decay) / v2 + guard & 63.07 / 62.49 & 1.99 & -- & 0.19 & 39.89 \\
 LLM v4 (40-TLE history) & 60.31 & 1.97 & 60.28 & 0.19 & 37.54 \\
-\textbf{LLM v5 (v4 + per-object scale $S$)} & \textbf{59.11} & 1.98 & 59.07 & 0.19 & 37.40 \\
+LLM v5 (v4 + per-object scale $S$), seed 1 & 59.11 & 1.98 & 59.07 & 0.19 & 37.40 \\
+LLM v5, seeds 2 / 3 & 61.81 / 61.63 & 1.96--1.97 & -- & 0.19 & 38.16 / 38.19 \\
+\textbf{LLM v5, mean of 3 seeds ($\pm$ std)} & \textbf{60.85 $\pm$ 1.51} & -- & -- & -- & -- \\
+LLM v5, ensemble of seeds 2 + 3 & 61.22 & 1.97 & -- & 0.18 & 37.63 \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -298,7 +301,7 @@ Chronos-T5 base + LoRA $r{=}64$ & 200\,M & $\approx$ 2\,170\,s / epoch & $\appro
 % =====================================================================
 \section{Conclusion}
 % =====================================================================
-A Transformer trained from scratch on the last 40 TLEs reduces the SGP4 error by 30\,\% on the 20 common objects (43.9 against 62.5\km{}) and by 18\,\% on 270 objects, with gains that grow with the horizon. A fine-tuned small LLM and Chronos stay close to SGP4 (59.1\km{} for the LLM with a 40-TLE history and per-object scale, 63.2\km{} for Chronos), but the LLM's sampling spread identifies the cases where SGP4 will fail (Spearman 0.80). For this problem, the physics-informed choice of inputs matters more than pre-training.
+A Transformer trained from scratch on the last 40 TLEs reduces the SGP4 error by 30\,\% on the 20 common objects (43.9 against 62.5\km{}) and by 18\,\% on 270 objects, with gains that grow with the horizon. A fine-tuned small LLM and Chronos stay close to SGP4 ($60.9 \pm 1.5$\km{} over three trainings for the LLM with a 40-TLE history and per-object scale, 63.2\km{} for Chronos), but the LLM's sampling spread identifies the cases where SGP4 will fail (Spearman 0.80). For this problem, the physics-informed choice of inputs matters more than pre-training.
 
 \paragraph{Contributions.} R.~Chabou: Transformer, LSTM and MLP. M.~Varela Caraballo: data pipeline, LLM fine-tuning, uncertainty analysis. E.~Osmani: Chronos experiments. Code: \url{https://github.com/mariavarelacaraballo/deepLearningProject}.
 
