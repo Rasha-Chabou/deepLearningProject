@@ -1,0 +1,110 @@
+{
+ "args": {
+  "data": "d270",
+  "out": "run1",
+  "L": 40,
+  "cross": false,
+  "alphas": [
+   0.0
+  ],
+  "drops": [
+   0.2
+  ],
+  "lrs": null,
+  "ds": null,
+  "exclude_decay": 0.0,
+  "only": 0,
+  "halflife": 0.0,
+  "trainval": false,
+  "stop_at": 3,
+  "sw": null,
+  "search_seeds": 3,
+  "seeds": 3,
+  "epochs": 60,
+  "patience": 15,
+  "bs": 256,
+  "lr": 0.0005,
+  "wd": 0.01,
+  "beta": 1.0,
+  "loss": "logcosh",
+  "d": 64,
+  "layers": 3,
+  "direct": false,
+  "arch": "transformer",
+  "alpha": 0.0,
+  "drop": 0.2
+ },
+ "val": {
+  "rmse3d": 26.508957915179472,
+  "ratio": 0.8470591948707378,
+  "per_seed": [
+   26.906716542305322,
+   26.5554276173851,
+   27.84345154002495
+  ],
+  "params": 162569,
+  "seconds": 194.38086938858032
+ },
+ "history": {
+  "0": [
+   {
+    "epoch": 1,
+    "train_loss": 0.6072219629488192,
+    "val_rmse3d": 30.27739282084418,
+    "val_ratio": 0.9367922584841653
+   },
+   {
+    "epoch": 2,
+    "train_loss": 0.543062404612842,
+    "val_rmse3d": 28.51769072265118,
+    "val_ratio": 0.9160974157494497
+   },
+   {
+    "epoch": 3,
+    "train_loss": 0.4574005067303797,
+    "val_rmse3d": 26.906716542305322,
+    "val_ratio": 0.8833821257221227
+   }
+  ],
+  "1": [
+   {
+    "epoch": 1,
+    "train_loss": 0.6059687912521592,
+    "val_rmse3d": 30.720097111568162,
+    "val_ratio": 0.9471314782873567
+   },
+   {
+    "epoch": 2,
+    "train_loss": 0.5509733768580252,
+    "val_rmse3d": 27.704001336006318,
+    "val_ratio": 0.8730266795996181
+   },
+   {
+    "epoch": 3,
+    "train_loss": 0.46564271616291564,
+    "val_rmse3d": 26.5554276173851,
+    "val_ratio": 0.8550972815420639
+   }
+  ],
+  "2": [
+   {
+    "epoch": 1,
+    "train_loss": 0.6070079151648428,
+    "val_rmse3d": 30.79882637594884,
+    "val_ratio": 0.9577762452390558
+   },
+   {
+    "epoch": 2,
+    "train_loss": 0.5486860189615431,
+    "val_rmse3d": 28.306307188634104,
+    "val_ratio": 0.8973644863659737
+   },
+   {
+    "epoch": 3,
+    "train_loss": 0.4669454322248935,
+    "val_rmse3d": 27.84345154002495,
+    "val_ratio": 0.8780755921636237
+   }
+  ]
+ }
+}
