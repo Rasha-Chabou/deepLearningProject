@@ -180,10 +180,14 @@ def predecir(df, modo):
 def metricas(P, df):
     E = df[["eR", "eT", "eN"]].to_numpy(); res = E - P
     sin = (df["norad"] != 56755).to_numpy()
-    return {"3D_RMSE": np.sqrt((res ** 2).sum(1).mean()), "R_RMSE": np.sqrt((res[:, 0] ** 2).mean()),
-            "T_RMSE": np.sqrt((res[:, 1] ** 2).mean()), "N_RMSE": np.sqrt((res[:, 2] ** 2).mean()),
-            "3D_RMSE_sin56755": np.sqrt((res[sin] ** 2).sum(1).mean()),
-            "T_median_abs": np.median(np.abs(res[:, 1]))}
+    m = {"3D_RMSE": np.sqrt((res ** 2).sum(1).mean()), "R_RMSE": np.sqrt((res[:, 0] ** 2).mean()),
+         "T_RMSE": np.sqrt((res[:, 1] ** 2).mean()), "N_RMSE": np.sqrt((res[:, 2] ** 2).mean()),
+         "3D_RMSE_sin56755": np.sqrt((res[sin] ** 2).sum(1).mean()),
+         "T_median_abs": np.median(np.abs(res[:, 1]))}
+    for d in range(1, H + 1):                      # RMSE 3D por horizonte (dias)
+        k = (df["dt_bin"] == d).to_numpy()
+        m[f"dt{d}"] = np.sqrt((res[k] ** 2).sum(1).mean())
+    return m
 
 filas = []
 for split in ["val", "test"]:
@@ -192,6 +196,11 @@ for split in ["val", "test"]:
     for modo in ["original", "calibrado"]:
         filas.append({"Experiment": f"{nombre}_{modo}", "split": split, **metricas(predecir(df, modo), df),
                       "Infer_ms_per_anchor": ms_ancla, "Sec_per_Epoch": seg_epoca})
+# predicciones por par del test (para comparar con otros modelos par a par)
+dft = pairs[pairs["split"] == "test"]
+Pt = predecir(dft, "calibrado")
+pd.DataFrame({"pair_idx": dft.index, "pred_R_km": Pt[:, 0], "pred_T_km": Pt[:, 1], "pred_N_km": Pt[:, 2]}).to_csv(
+    Path(args.out).with_name(f"pred_test_{nombre}.csv"), index=False)
 res = pd.DataFrame(filas)
 print(res.round(3).to_string(index=False))
 out = Path(args.out)
